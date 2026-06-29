@@ -298,9 +298,23 @@ input::placeholder {
 }
 
 .quiz-card small {
+  grid-column: 1 / -1;
   align-self: start;
   color: var(--muted);
   font-weight: 800;
+}
+
+.quiz-best {
+  grid-column: 1 / -1;
+  align-self: start;
+  font-size: 0.74rem;
+  font-style: normal;
+  font-weight: 800;
+  color: var(--teal);
+}
+
+.quiz-card.is-active .quiz-best {
+  color: var(--red-dark);
 }
 
 .quiz-card .pill {
@@ -379,10 +393,14 @@ h2 {
 }
 
 .control-strip {
-  display: grid;
-  grid-template-columns: auto auto auto minmax(180px, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 22px 0 14px;
+}
+
+.control-strip .answer-wrap {
+  flex: 1 1 200px;
 }
 
 .primary-action {
@@ -433,6 +451,54 @@ h2 {
   font-weight: 800;
 }
 
+.results-card {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid rgba(8, 127, 140, 0.35);
+  border-radius: var(--radius);
+  background: var(--teal-soft);
+}
+
+html[data-mode="dynamic"] .results-card {
+  animation: settle 280ms ease;
+}
+
+.results-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.results-head strong {
+  font-size: 1.15rem;
+}
+
+.results-head span {
+  color: var(--teal);
+  font-weight: 900;
+}
+
+.results-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 12px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.results-stats strong {
+  color: var(--ink);
+}
+
+.results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .answer-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -462,6 +528,15 @@ h2 {
 .answer-tile.is-hinted {
   border-color: rgba(179, 107, 0, 0.34);
   background: #fff8eb;
+}
+
+.answer-tile.is-missed {
+  border-color: rgba(215, 25, 32, 0.34);
+  background: #fff1f1;
+}
+
+.answer-tile.is-missed .tile-answer {
+  color: var(--red-dark);
 }
 
 html[data-mode="dynamic"] .answer-tile.is-found {
@@ -625,7 +700,8 @@ html[data-mode="normal"] .cursor-whale {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-mode="dynamic"] .answer-tile.is-found {
+  html[data-mode="dynamic"] .answer-tile.is-found,
+  html[data-mode="dynamic"] .results-card {
     animation: none;
   }
 

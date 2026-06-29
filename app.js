@@ -340,10 +340,13 @@ const elements = {
   startBtn: document.querySelector("#startBtn"),
   resetBtn: document.querySelector("#resetBtn"),
   hintBtn: document.querySelector("#hintBtn"),
+  giveUpBtn: document.querySelector("#giveUpBtn"),
   answerInput: document.querySelector("#answerInput"),
   progressBar: document.querySelector("#progressBar"),
   quizCountLabel: document.querySelector("#quizCountLabel"),
+  streakLabel: document.querySelector("#streakLabel"),
   latestAnswer: document.querySelector("#latestAnswer"),
+  resultsCard: document.querySelector("#resultsCard"),
   answerGrid: document.querySelector("#answerGrid"),
   wikiLink: document.querySelector("#wikiLink"),
   sourceType: document.querySelector("#sourceType"),
@@ -360,13 +363,59 @@ const state = {
   items: [],
   found: new Set(),
   hinted: new Set(),
+  missed: new Set(),
   started: false,
+  finished: false,
+  streak: 0,
+  bestStreak: 0,
   timeLeft: 0,
   timerId: null,
   recent: []
 };
 
 const summaryCache = new Map();
+
+const STATS_KEY = "geoquiz-stats";
+
+function loadStats() {
+  try {
+    return JSON.parse(localStorage.getItem(STATS_KEY)) || {};
+  } catch (error) {
+    return {};
+  }
+}
+
+function saveStats() {
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+  } catch (error) {
+    /* storage unavailable — best scores are session-only */
+  }
+}
+
+let stats = loadStats();
+
+function recordStat(quizId, foundCount, total, timeUsed, completed) {
+  const prev = stats[quizId] || {};
+  stats[quizId] = {
+    total,
+    bestFound: Math.max(prev.bestFound || 0, foundCount),
+    bestTimeSec: completed
+      ? prev.bestTimeSec == null
+        ? timeUsed
+        : Math.min(prev.bestTimeSec, timeUsed)
+      : prev.bestTimeSec ?? null,
+    plays: prev.plays || 0
+  };
+  saveStats();
+}
+
+function bumpPlays(quizId) {
+  const prev = stats[quizId] || { bestFound: 0, bestTimeSec: null, plays: 0 };
+  prev.plays = (prev.plays || 0) + 1;
+  stats[quizId] = prev;
+  saveStats();
+}
 
 function shuffle(items) {
   const copy = [...items];
@@ -408,7 +457,11 @@ function setupQuiz(keepRecent = false) {
   state.items = quiz.getItems().map((item, index) => ({ ...item, localId: `${quiz.id}-${index}-${item.id}` }));
   state.found.clear();
   state.hinted.clear();
+  state.missed.clear();
   state.started = false;
+  state.finished = false;
+  state.streak = 0;
+  state.bestStreak = 0;
   state.timeLeft = quiz.duration;
   if (!keepRecent) {
     state.recent = [];
@@ -420,6 +473,7 @@ function setupQuiz(keepRecent = false) {
   elements.answerInput.value = "";
   elements.answerInput.disabled = false;
   elements.startBtn.textContent = "Start";
+  elements.resultsCard.hidden = true;
   renderAll();
 }
 
@@ -437,11 +491,19 @@ function renderLibrary() {
         .map((quiz) => {
           const count = quiz.getItems().length;
           const isActive = quiz.id === state.selectedQuizId ? " is-active" : "";
+          const stat = stats[quiz.id];
+          const bestLine =
+            stat && stat.bestFound
+              ? `Best ${stat.bestFound}/${stat.total}${
+                  stat.bestTimeSec != null ? ` &middot; ${formatTime(stat.bestTimeSec)}` : ""
+                }`
+              : "Not played yet";
           return `
             <button type="button" class="quiz-card${isActive}" data-quiz-id="${quiz.id}">
               <strong>${quiz.title}</strong>
               <span class="pill">${count}</span>
               <small>${quiz.label}</small>
+              <em class="quiz-best">${bestLine}</em>
             </button>
           `;
         })
@@ -453,13 +515,19 @@ function renderAnswers() {
   elements.answerGrid.innerHTML = state.items
     .map((item) => {
       const found = state.found.has(item.localId);
+      const missed = state.missed.has(item.localId) && !found;
       const hinted = state.hinted.has(item.localId);
-      const classes = ["answer-tile", found ? "is-found" : "", hinted && !found ? "is-hinted" : ""]
+      const classes = [
+        "answer-tile",
+        found ? "is-found" : "",
+        missed ? "is-missed" : "",
+        hinted && !found && !missed ? "is-hinted" : ""
+      ]
         .filter(Boolean)
         .join(" ");
       const hintText = hinted && !found ? makeHint(item.answer) : "";
-      const answerText = found ? item.answer : hintText || "________";
-      const sourceDisabled = found ? "" : "disabled";
+      const answerText = found || missed ? item.answer : hintText || "________";
+      const sourceDisabled = found || missed ? "" : "disabled";
       return `
         <article class="${classes}">
           <div>
@@ -477,15 +545,19 @@ function renderScores() {
   const foundCount = state.found.size;
   const total = state.items.length;
   const percent = total ? Math.round((foundCount / total) * 100) : 0;
+  const remaining = state.items.some((item) => !state.found.has(item.localId));
   elements.scoreNow.textContent = foundCount.toString();
   elements.scoreTotal.textContent = total.toString();
   elements.timer.textContent = formatTime(state.timeLeft);
   elements.progressBar.style.width = `${percent}%`;
   elements.quizCountLabel.textContent = `${total} answers`;
-  elements.hintBtn.disabled = !state.items.some((item) => !state.found.has(item.localId));
-  if (foundCount === total && total > 0) {
+  elements.streakLabel.textContent =
+    state.bestStreak > state.streak ? `Streak ${state.streak} (best ${state.bestStreak})` : `Streak ${state.streak}`;
+  elements.hintBtn.disabled = !remaining;
+  elements.giveUpBtn.disabled = !remaining || state.finished;
+  if (foundCount === total && total > 0 && !state.finished) {
     elements.latestAnswer.textContent = "Complete";
-    finishQuiz();
+    finishQuiz("complete");
   }
 }
 
@@ -513,26 +585,87 @@ function renderAll() {
 }
 
 function startQuiz() {
-  if (state.started) {
+  if (state.started || state.finished) {
     return;
   }
   state.started = true;
+  bumpPlays(state.selectedQuizId);
   elements.startBtn.textContent = "Running";
   elements.answerInput.focus();
   state.timerId = window.setInterval(() => {
     state.timeLeft -= 1;
     renderScores();
     if (state.timeLeft <= 0) {
-      finishQuiz();
+      finishQuiz("timeout");
     }
   }, 1000);
 }
 
-function finishQuiz() {
+function finishQuiz(reason = "manual") {
   window.clearInterval(state.timerId);
   state.timerId = null;
   state.started = false;
   elements.startBtn.textContent = "Start";
+
+  if (reason === "manual") {
+    return;
+  }
+
+  state.finished = true;
+  elements.answerInput.disabled = true;
+
+  const total = state.items.length;
+  const found = state.found.size;
+  const timeUsed = Math.max(0, selectedQuiz().duration - Math.max(0, state.timeLeft));
+  recordStat(state.selectedQuizId, found, total, timeUsed, reason === "complete");
+  renderLibrary();
+  renderScores();
+  showResults(reason, { total, found, timeUsed });
+}
+
+function showResults(reason, { total, found, timeUsed }) {
+  const percent = total ? Math.round((found / total) * 100) : 0;
+  const headline =
+    reason === "complete" ? "Perfect clear!" : reason === "timeout" ? "Time's up" : "Round revealed";
+  const stat = stats[state.selectedQuizId] || {};
+  const bestNote =
+    stat.bestTimeSec != null ? `Best clear: ${formatTime(stat.bestTimeSec)}` : `Best found: ${stat.bestFound}/${total}`;
+  const remaining = found < total;
+
+  elements.resultsCard.innerHTML = `
+    <div class="results-head">
+      <strong>${headline}</strong>
+      <span>${found}/${total} &middot; ${percent}%</span>
+    </div>
+    <div class="results-stats">
+      <span>Time used <strong>${formatTime(timeUsed)}</strong></span>
+      <span>Best streak <strong>${state.bestStreak}</strong></span>
+      <span>${bestNote}</span>
+    </div>
+    <div class="results-actions">
+      <button type="button" class="primary-action" data-result-action="again">Play again</button>
+      ${remaining ? '<button type="button" data-result-action="reveal">Reveal remaining</button>' : ""}
+      <button type="button" data-result-action="dismiss">Dismiss</button>
+    </div>
+  `;
+  elements.resultsCard.hidden = false;
+}
+
+function revealRemaining() {
+  let revealed = false;
+  state.items.forEach((item) => {
+    if (!state.found.has(item.localId)) {
+      state.missed.add(item.localId);
+      revealed = true;
+    }
+  });
+  renderAnswers();
+  if (!state.finished) {
+    finishQuiz("gaveup");
+  } else {
+    elements.resultsCard.hidden = true;
+  }
+  return revealed;
 }
 
 function resetQuiz() {
@@ -583,7 +716,17 @@ function handleAnswerInput(event) {
   }
   state.found.add(match.localId);
   state.hinted.delete(match.localId);
+  state.missed.delete(match.localId);
+  state.streak += 1;
+  state.bestStreak = Math.max(state.bestStreak, state.streak);
   state.recent = [match, ...state.recent.filter((item) => item.localId !== match.localId)];
+  recordStat(
+    state.selectedQuizId,
+    state.found.size,
+    state.items.length,
+    Math.max(0, selectedQuiz().duration - Math.max(0, state.timeLeft)),
+    state.found.size === state.items.length
+  );
   elements.answerInput.value = "";
   elements.latestAnswer.textContent = match.answer;
   pulseCursor("is-correct");
@@ -601,8 +744,10 @@ function handleAnswerSubmit(event) {
   }
   const matched = state.items.some((item) => state.found.has(item.localId) && answerMatches(value, item));
   if (!matched) {
+    state.streak = 0;
     pulseCursor("is-wrong");
     elements.latestAnswer.textContent = "Try another spelling";
+    renderScores();
   }
 }
 
@@ -728,8 +873,24 @@ elements.modeButtons.forEach((button) => {
 elements.startBtn.addEventListener("click", startQuiz);
 elements.resetBtn.addEventListener("click", resetQuiz);
 elements.hintBtn.addEventListener("click", revealHint);
+elements.giveUpBtn.addEventListener("click", revealRemaining);
 elements.answerInput.addEventListener("input", handleAnswerInput);
 elements.answerInput.addEventListener("keydown", handleAnswerSubmit);
+
+elements.resultsCard.addEventListener("click", (event) => {
+  const action = event.target.closest("[data-result-action]")?.dataset.resultAction;
+  if (!action) {
+    return;
+  }
+  if (action === "again") {
+    resetQuiz();
+    startQuiz();
+  } else if (action === "reveal") {
+    revealRemaining();
+  } else if (action === "dismiss") {
+    elements.resultsCard.hidden = true;
+  }
+});
 
 document.addEventListener("click", (event) => {
   const sourceButton = event.target.closest("[data-source-id]");

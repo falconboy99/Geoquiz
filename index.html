@@ -79,6 +79,7 @@
           <button class="primary-action" type="button" id="startBtn">Start</button>
           <button type="button" id="resetBtn">Reset</button>
           <button type="button" id="hintBtn">Hint</button>
+          <button type="button" id="giveUpBtn">Give Up</button>
           <div class="answer-wrap">
             <label class="sr-only" for="answerInput">Answer</label>
             <input id="answerInput" type="text" autocomplete="off" spellcheck="false" placeholder="Answer" />
@@ -91,8 +92,11 @@
 
         <div class="meta-row">
           <span id="quizCountLabel">0 answers</span>
+          <span id="streakLabel">Streak 0</span>
           <span id="latestAnswer">Ready</span>
         </div>
+
+        <div class="results-card" id="resultsCard" hidden></div>
 
         <div class="answer-grid" id="answerGrid"></div>
       </section>
